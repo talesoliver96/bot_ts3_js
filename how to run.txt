@@ -1,0 +1,3 @@
+pnpm --filter @suite/bot-worker dev
+pnpm --filter @suite/admin-api dev
+pnpm --filter @suite/panel-web dev

@@ -1,0 +1,20 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "baseUrl": ".",
+    "paths": {
+      "@suite/shared/*": ["packages/shared/src/*"],
+      "@suite/database/*": ["packages/database/src/*"],
+      "@suite/ts3-core/*": ["packages/ts3-core/src/*"],
+      "@suite/tibia-core/*": ["packages/tibia-core/src/*"],
+      "@suite/rules-engine/*": ["packages/rules-engine/src/*"],
+    }
+  }
+}

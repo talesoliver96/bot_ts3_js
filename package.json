@@ -1,0 +1,24 @@
+{
+  "name": "ts3-tibia-suite",
+  "private": true,
+  "packageManager": "pnpm@10.0.0",
+  "scripts": {
+    "dev": "turbo run dev --parallel",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "db:generate": "pnpm --filter @suite/database prisma generate",
+    "db:migrate": "pnpm --filter @suite/database prisma migrate dev",
+    "db:studio": "pnpm --filter @suite/database prisma studio",
+    "dev:all": "concurrently \"pnpm --filter @suite/admin-api dev\" \"pnpm --filter @suite/bot-worker dev\" \"pnpm --filter @suite/panel-web dev\""
+  },
+  "devDependencies": {
+    "turbo": "^2.0.0",
+    "typescript": "^5.6.3"
+  },
+  "dependencies": {
+    "axios": "^1.7.7",
+    "cheerio": "^1.0.0",
+    "ts3-nodejs-library": "^3.5.1"
+  }
+}

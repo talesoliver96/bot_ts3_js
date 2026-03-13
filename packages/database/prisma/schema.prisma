@@ -1,0 +1,314 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         String   @default("ADMIN")
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  auditLogs    AuditLog[]
+}
+
+model Setting {
+  id         String   @id @default(cuid())
+  key        String   @unique
+  value      String
+  category   String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+model CharacterDeathEvent {
+  id             String   @id @default(cuid())
+  ts3ServerId    String
+  characterName  String
+  world          String?
+  deathAt        DateTime
+  level          Int?
+  killedBy       String?
+  reason         String?
+  category       String
+  isNotified     Boolean  @default(false)
+  createdAt      DateTime @default(now())
+
+  ts3Server      Ts3Server @relation(fields: [ts3ServerId], references: [id], onDelete: Cascade)
+
+  @@index([ts3ServerId, characterName, deathAt])
+}
+
+model CharacterPresence {
+  id            String   @id @default(cuid())
+  ts3ServerId   String
+  characterName String
+  world         String?
+  firstSeenAt   DateTime
+  lastSeenAt    DateTime
+  isOnline      Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([ts3ServerId, characterName])
+  @@index([ts3ServerId, isOnline])
+}
+
+model Ts3Server {
+  id                String   @id @default(cuid())
+  name              String
+  host              String
+  queryPort         Int
+  serverPort        Int?
+  nickname          String
+  username          String
+  password          String
+  virtualServerId   Int      @default(1)
+  welcomeMessage    String?
+  afkChannelId      String?
+  isEnabled         Boolean  @default(true)
+
+  connectionStatus  String   @default("DISCONNECTED")
+  lastConnectedAt   DateTime?
+  lastError         String?
+
+  allowedMasspokeServerGroups String?
+  allowedAfkServerGroups      String?
+
+  autoMoveAfkOnOutputMute         Boolean @default(false)
+  autoMoveAfkOnOutputMuteDelaySec Int     @default(0)
+  autoMoveAfkOnMicMute            Boolean @default(false)
+  autoMoveAfkOnMicMuteDelayMin    Int     @default(30)
+  autoMoveAfkOnIdle               Boolean @default(false)
+  autoMoveAfkOnIdleDelayMin       Int     @default(30)
+
+  friendListChannelIds            String?
+  huntedListChannelIds            String?
+  friendStatsChannelId            String?
+  huntedStatsChannelId            String?
+  claimedRespawnsChannelId        String?
+  deathHistoryChannelId           String?
+
+  renderChannelsEnabled           Boolean @default(false)
+  renderIntervalSec               Int     @default(60)
+  maxChannelDescriptionLength     Int     @default(7000)
+
+  deathPokeEnabled                Boolean @default(false)
+  friendDeathPokeEnabled          Boolean @default(true)
+  huntedDeathPokeEnabled          Boolean @default(true)
+  deathPokeBurstSize              Int     @default(5)
+  deathPokeCooldownSec            Int     @default(30)
+
+  friendGuildDeathPokeEnabled   Boolean @default(true)
+  huntedGuildDeathPokeEnabled   Boolean @default(true)
+
+  huntedLoginAlertEnabled        Boolean @default(false)
+  huntedLoginAlertPoke           Boolean @default(true)
+  huntedLoginAlertMessage        Boolean @default(false)
+  huntedLoginAlertCooldownSec    Int     @default(120)
+
+  guildMassLoginAlertEnabled     Boolean @default(false)
+  guildMassLoginAlertPoke        Boolean @default(true)
+  guildMassLoginAlertMessage     Boolean @default(false)
+  guildMassLoginThreshold        Int     @default(20)
+  guildMassLoginWindowSec        Int     @default(60)
+  guildMassLoginCooldownSec      Int     @default(300)
+
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  groupMappings     Ts3GroupMapping[]
+  watchlists        WatchlistEntry[]
+  respawns          Respawn[]
+  channelTemplates  ChannelTemplate[]
+  descriptionRules  DescriptionRule[]
+  deathEvents       CharacterDeathEvent[]
+
+  descriptionParserEnabled        Boolean @default(false)
+  onlineServerGroupId             String?
+  offlineServerGroupId            String?
+  noDescriptionServerGroupId      String?
+  removeOldStatusGroups           Boolean @default(true)
+  descriptionRegex                String?
+  useBbcodeColors                 Boolean @default(true)
+  showGuildNameInLists            Boolean @default(false)
+  showUpdatedAtInDescriptions     Boolean @default(true)
+
+  welcomeMessageEnabled          Boolean @default(true)
+  welcomeAllowedServerGroups     String?
+  botChatAllowedServerGroups     String?
+}
+
+model Ts3GroupMapping {
+  id          String   @id @default(cuid())
+  ts3ServerId String
+  key         String
+  groupId     String
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  ts3Server   Ts3Server @relation(fields: [ts3ServerId], references: [id], onDelete: Cascade)
+
+  @@index([ts3ServerId, key])
+}
+
+model WatchlistEntry {
+  id          String   @id @default(cuid())
+  ts3ServerId String
+  type        String
+  name        String
+  label       String?
+  world       String?
+  guildName   String?
+  isEnabled   Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  ts3Server   Ts3Server @relation(fields: [ts3ServerId], references: [id], onDelete: Cascade)
+
+  @@index([ts3ServerId, type, name])
+}
+
+model CharacterProfile {
+  id             String   @id @default(cuid())
+  name           String   @unique
+  world          String?
+  vocation       String?
+  level          Int?
+  guildName      String?
+  lastSeenOnline DateTime?
+  lastFetchedAt  DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+model DeathEvent {
+  id            String   @id @default(cuid())
+  characterName String
+  level         Int?
+  killer        String?
+  assistedBy    String?
+  world         String?
+  happenedAt    DateTime
+  source        String
+  rawPayload    String?
+  createdAt     DateTime @default(now())
+
+  alerts        DeathAlert[]
+
+  @@index([characterName, happenedAt])
+}
+
+model DeathAlert {
+  id           String   @id @default(cuid())
+  deathEventId String
+  channelType  String
+  target       String?
+  sentAt       DateTime @default(now())
+  success      Boolean  @default(true)
+  errorMessage String?
+
+  deathEvent   DeathEvent @relation(fields: [deathEventId], references: [id], onDelete: Cascade)
+}
+
+model Respawn {
+  id             String   @id @default(cuid())
+  ts3ServerId    String
+  code           String
+  name           String
+  groupName      String?
+  world          String?
+  respawnTimeMin Int?
+  status         String   @default("FREE")
+  claimedBy      String?
+  claimedAt      DateTime?
+  releasedAt     DateTime?
+  notes          String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  ts3Server      Ts3Server @relation(fields: [ts3ServerId], references: [id], onDelete: Cascade)
+  queueEntries   RespawnQueue[]
+  history        RespawnHistory[]
+
+  @@unique([ts3ServerId, code])
+}
+
+model RespawnQueue {
+  id         String   @id @default(cuid())
+  respawnId  String
+  playerName String
+  position   Int
+  createdAt  DateTime @default(now())
+
+  respawn    Respawn  @relation(fields: [respawnId], references: [id], onDelete: Cascade)
+
+  @@index([respawnId, position])
+}
+
+model RespawnHistory {
+  id         String   @id @default(cuid())
+  respawnId  String
+  action     String
+  playerName String?
+  details    String?
+  createdAt  DateTime @default(now())
+
+  respawn    Respawn  @relation(fields: [respawnId], references: [id], onDelete: Cascade)
+}
+
+model ChannelTemplate {
+  id          String   @id @default(cuid())
+  ts3ServerId String
+  key         String
+  name        String
+  channelId   String?
+  title       String
+  description String
+  isEnabled   Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  ts3Server   Ts3Server @relation(fields: [ts3ServerId], references: [id], onDelete: Cascade)
+
+  @@unique([ts3ServerId, key])
+}
+
+model DescriptionRule {
+  id             String   @id @default(cuid())
+  ts3ServerId    String
+  name           String
+  pattern        String
+  fieldsMap      String
+  isEnabled      Boolean  @default(true)
+  priority       Int      @default(0)
+  invalidMessage String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  ts3Server      Ts3Server @relation(fields: [ts3ServerId], references: [id], onDelete: Cascade)
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  action     String
+  entityType String
+  entityId   String?
+  payload    String?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([action, createdAt])
+}
