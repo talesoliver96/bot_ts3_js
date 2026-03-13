@@ -23,10 +23,6 @@ type SnapshotGuild = {
     vocation?: string;
     status?: "online" | "offline";
   }>;
-      presenceMap?: Map<
-      string,
-      { firstSeenAt: Date; lastSeenAt: Date; isOnline: boolean; world?: string | null }
-    >;
 };
 
 type RecentDeath = {
@@ -37,6 +33,11 @@ type RecentDeath = {
   category: string;
 };
 
+type PresenceMap = Map<
+  string,
+  { firstSeenAt: Date; lastSeenAt: Date; isOnline: boolean; world?: string | null }
+>;
+
 type Options = {
   host: string;
   queryPort: number;
@@ -45,21 +46,20 @@ type Options = {
   password: string;
   nickname: string;
   virtualServerId: number;
-  welcomeMessage?: string;
-  afkChannelId?: string;
-  allowedMasspokeServerGroups?: string;
-  allowedAfkServerGroups?: string;
 
+  welcomeMessage?: string;
   welcomeMessageEnabled?: boolean;
   welcomeAllowedServerGroups?: string;
   botChatAllowedServerGroups?: string;
 
+  afkChannelId?: string;
+  allowedMasspokeServerGroups?: string;
+  allowedAfkServerGroups?: string;
+
   autoMoveAfkOnOutputMute?: boolean;
   autoMoveAfkOnOutputMuteDelaySec?: number;
-
   autoMoveAfkOnMicMute?: boolean;
   autoMoveAfkOnMicMuteDelayMin?: number;
-
   autoMoveAfkOnIdle?: boolean;
   autoMoveAfkOnIdleDelayMin?: number;
 
@@ -98,6 +98,7 @@ type Options = {
     friendGuilds: SnapshotGuild[];
     huntedGuilds: SnapshotGuild[];
     recentDeaths: RecentDeath[];
+    presenceMap?: PresenceMap;
   }>;
 };
 
@@ -124,6 +125,7 @@ export class Ts3BotService {
   constructor(options: Options) {
     this.options = options;
     this.logger = options.logger;
+
     this.renderer = new ChannelRenderer({
       logger: this.logger,
       maxDescriptionLength: options.maxChannelDescriptionLength ?? 7000,
@@ -140,7 +142,7 @@ export class Ts3BotService {
       offlineServerGroupId: options.offlineServerGroupId,
       noDescriptionServerGroupId: options.noDescriptionServerGroupId,
       removeOldStatusGroups: options.removeOldStatusGroups,
-      descriptionRegex: options.descriptionRegex,
+      descriptionRegex: options.descriptionRegex ?? undefined,
     });
   }
 
@@ -194,7 +196,7 @@ export class Ts3BotService {
         if (!client) return;
         if ((client as any).type === 1) return;
 
-                if (this.options.welcomeMessageEnabled !== false) {
+        if (this.options.welcomeMessageEnabled !== false) {
           const canReceiveWelcome = await this.hasPermission(
             client,
             this.options.welcomeAllowedServerGroups
@@ -208,11 +210,31 @@ export class Ts3BotService {
             await client.message(welcome);
           }
         }
+
+        if (this.options.descriptionParserEnabled) {
+          setTimeout(() => {
+            void this.syncSingleClientStatus(client);
+          }, 3000);
+        }
       } catch (error: any) {
         this.logger.error(
           { errorMessage: error?.message, errorStack: error?.stack },
           "Erro no evento clientconnect"
         );
+      }
+    });
+
+    this.ts.on("clientmoved", async (event: any) => {
+      try {
+        const client = event?.client;
+        if (!client) return;
+        if ((client as any).type === 1) return;
+
+        if (this.options.descriptionParserEnabled) {
+          await this.syncSingleClientStatus(client);
+        }
+      } catch {
+        // ignora
       }
     });
 
@@ -224,10 +246,8 @@ export class Ts3BotService {
         if (!msg.startsWith("!")) return;
 
         const client = event.invoker;
-        const args = msg.split(" ");
-        const command = args.shift()?.toLowerCase();
 
-                const canUseBotChat = await this.hasPermission(
+        const canUseBotChat = await this.hasPermission(
           client,
           this.options.botChatAllowedServerGroups
         );
@@ -236,13 +256,16 @@ export class Ts3BotService {
           return;
         }
 
+        const args = msg.split(" ");
+        const command = args.shift()?.toLowerCase();
+
         switch (command) {
           case "!help":
             await client.message(`📜 Comandos disponíveis:
 
-  !help
-  !afk
-  !masspoke <mensagem>`);
+!help
+!afk
+!masspoke <mensagem>`);
             break;
 
           case "!afk":
@@ -306,8 +329,6 @@ export class Ts3BotService {
     });
   }
 
-  
-
   private scheduleReconnect() {
     if (this.reconnectTimer || this.destroyed) return;
 
@@ -343,7 +364,7 @@ export class Ts3BotService {
           "Erro no presence monitor"
         );
       }
-    }, 15_000);
+    }, 15000);
   }
 
   private startStatusGroupSync() {
@@ -364,115 +385,165 @@ export class Ts3BotService {
           "Erro no status group sync"
         );
       }
-    }, 20_000);
+    }, 20000);
   }
 
-private async syncStatusGroupsFromDescriptions() {
-  if (!this.ts) return;
-  if (!this.options.getSnapshot) return;
+  private async syncSingleClientStatus(client: any) {
+    if (!this.ts) return;
+    if (!this.options.getSnapshot) return;
+    if (!this.options.descriptionParserEnabled) return;
 
-  const snapshot = await this.options.getSnapshot();
-  
+    const snapshot = await this.options.getSnapshot();
+    const knownCharacters = this.buildKnownCharactersMap(snapshot);
 
-  const knownCharacters = new Map<string, "online" | "offline">();
-
-  for (const char of snapshot.friendCharacters) {
-    if (!char.name) continue;
-    knownCharacters.set(char.name.toLowerCase(), char.status ?? "offline");
-  }
-
-  for (const char of snapshot.huntedCharacters) {
-    if (!char.name) continue;
-    if (!knownCharacters.has(char.name.toLowerCase())) {
-      knownCharacters.set(char.name.toLowerCase(), char.status ?? "offline");
-    }
-  }
-
-  for (const guild of snapshot.friendGuilds) {
-    for (const member of guild.members) {
-      if (!member.name) continue;
-      if (!knownCharacters.has(member.name.toLowerCase())) {
-        knownCharacters.set(member.name.toLowerCase(), member.status ?? "offline");
-      }
-    }
-  }
-
-  for (const guild of snapshot.huntedGuilds) {
-    for (const member of guild.members) {
-      if (!member.name) continue;
-      if (!knownCharacters.has(member.name.toLowerCase())) {
-        knownCharacters.set(member.name.toLowerCase(), member.status ?? "offline");
-      }
-    }
-  }
-
-  const clients = await this.ts.clientList();
-
-  for (const client of clients) {
     try {
-      if ((client as any).type === 1) continue;
-
-      // busca dados completos do client
       const info = await client.getInfo();
 
       const description = String(
         (info as any)?.clientDescription ??
-        (info as any)?.client_description ??
-        (client as any)?.clientDescription ??
-        (client as any)?.client_description ??
-        (client as any)?.description ??
-        ""
+          (info as any)?.client_description ??
+          (client as any)?.clientDescription ??
+          (client as any)?.client_description ??
+          (client as any)?.description ??
+          ""
       ).trim();
-
-      this.logger.info(
-        {
-          nickname: (client as any)?.nickname,
-          description,
-        },
-        "Descricao lida do client"
-      );
 
       if (!description) {
         await this.statusGroupSync.syncClientGroups(client, "no_description");
-        continue;
+        return;
       }
 
       const extractedName = this.statusGroupSync.resolveCharacterName(description);
 
-      this.logger.info(
-        {
-          nickname: (client as any)?.nickname,
-          description,
-          extractedName,
-        },
-        "Parser de descricao executado"
-      );
-
       if (!extractedName) {
         await this.statusGroupSync.syncClientGroups(client, "no_description");
-        continue;
+        return;
       }
 
       const status = knownCharacters.get(extractedName.toLowerCase()) ?? "offline";
-
-      this.logger.info(
-        {
-          nickname: (client as any)?.nickname,
-          extractedName,
-          resolvedStatus: status,
-        },
-        "Status resolvido por descricao"
-      );
-
       await this.statusGroupSync.syncClientGroups(client, status);
     } catch (err) {
       this.logger?.warn(
         { err, nickname: (client as any)?.nickname },
-        "Falha ao processar status por descrição"
+        "Falha ao sincronizar status do client"
       );
     }
   }
-}
+
+  private buildKnownCharactersMap(snapshot: {
+    friendCharacters: SnapshotCharacter[];
+    huntedCharacters: SnapshotCharacter[];
+    friendGuilds: SnapshotGuild[];
+    huntedGuilds: SnapshotGuild[];
+  }) {
+    const knownCharacters = new Map<string, "online" | "offline">();
+
+    for (const char of snapshot.friendCharacters) {
+      if (!char.name) continue;
+      knownCharacters.set(char.name.toLowerCase(), char.status ?? "offline");
+    }
+
+    for (const char of snapshot.huntedCharacters) {
+      if (!char.name) continue;
+      if (!knownCharacters.has(char.name.toLowerCase())) {
+        knownCharacters.set(char.name.toLowerCase(), char.status ?? "offline");
+      }
+    }
+
+    for (const guild of snapshot.friendGuilds) {
+      for (const member of guild.members) {
+        if (!member.name) continue;
+        if (!knownCharacters.has(member.name.toLowerCase())) {
+          knownCharacters.set(member.name.toLowerCase(), member.status ?? "offline");
+        }
+      }
+    }
+
+    for (const guild of snapshot.huntedGuilds) {
+      for (const member of guild.members) {
+        if (!member.name) continue;
+        if (!knownCharacters.has(member.name.toLowerCase())) {
+          knownCharacters.set(member.name.toLowerCase(), member.status ?? "offline");
+        }
+      }
+    }
+
+    return knownCharacters;
+  }
+
+  private async syncStatusGroupsFromDescriptions() {
+    if (!this.ts) return;
+    if (!this.options.getSnapshot) return;
+
+    const snapshot = await this.options.getSnapshot();
+    const knownCharacters = this.buildKnownCharactersMap(snapshot);
+
+    const clients = await this.ts.clientList();
+
+    for (const client of clients) {
+      try {
+        if ((client as any).type === 1) continue;
+
+        const info = await client.getInfo();
+
+        const description = String(
+          (info as any)?.clientDescription ??
+            (info as any)?.client_description ??
+            (client as any)?.clientDescription ??
+            (client as any)?.client_description ??
+            (client as any)?.description ??
+            ""
+        ).trim();
+
+        this.logger.info(
+          {
+            nickname: (client as any)?.nickname,
+            description,
+          },
+          "Descricao lida do client"
+        );
+
+        if (!description) {
+          await this.statusGroupSync.syncClientGroups(client, "no_description");
+          continue;
+        }
+
+        const extractedName = this.statusGroupSync.resolveCharacterName(description);
+
+        this.logger.info(
+          {
+            nickname: (client as any)?.nickname,
+            description,
+            extractedName,
+          },
+          "Parser de descricao executado"
+        );
+
+        if (!extractedName) {
+          await this.statusGroupSync.syncClientGroups(client, "no_description");
+          continue;
+        }
+
+        const status = knownCharacters.get(extractedName.toLowerCase()) ?? "offline";
+
+        this.logger.info(
+          {
+            nickname: (client as any)?.nickname,
+            extractedName,
+            resolvedStatus: status,
+          },
+          "Status resolvido por descricao"
+        );
+
+        await this.statusGroupSync.syncClientGroups(client, status);
+      } catch (err) {
+        this.logger?.warn(
+          { err, nickname: (client as any)?.nickname },
+          "Falha ao processar status por descrição"
+        );
+      }
+    }
+  }
 
   private startChannelRenderer() {
     if (this.renderTimer) {
@@ -516,6 +587,8 @@ private async syncStatusGroupsFromDescriptions() {
           recentDeaths: [],
           presenceMap: new Map(),
         };
+
+    const presenceMap = snapshot.presenceMap ?? new Map();
 
     const sortByLevelDesc = (a: any, b: any) =>
       (Number(b.level) || 0) - (Number(a.level) || 0);
@@ -589,23 +662,31 @@ private async syncStatusGroupsFromDescriptions() {
         for (const item of items) {
           const statusDot =
             item.status === "online"
-              ? this.bbColor("●", "#7CFC00")
-              : this.bbColor("●", "#7f8c8d");
+              ? this.bbColor("●", "#008000")
+              : this.bbColor("●", "#666666");
 
           const levelColor =
             Number(item.level) >= 1000
-              ? "#7CFC00"
+              ? "#008000"
               : Number(item.level) >= 500
-                ? "#b7ff7a"
-                : "#d8d8d8";
+                ? "#2e8b57"
+                : "#333333";
 
           const guildSuffix =
             includeGuild && this.options.showGuildNameInLists
               ? ` ${this.bbMuted(`(${item.guildName})`)}`
               : "";
 
+          const presence = presenceMap.get(String(item.name ?? "").toLowerCase());
+          const onlineDuration =
+            item.status === "online" && presence?.firstSeenAt
+              ? this.formatDuration(Date.now() - new Date(presence.firstSeenAt).getTime())
+              : null;
+
           lines.push(
-            `${statusDot} ${this.bbColor(String(item.level ?? "?"), levelColor)} ${this.bbWhite(item.name)}${guildSuffix}`
+            `${statusDot} ${this.bbColor(String(item.level ?? "?"), levelColor)} ${this.bbWhite(item.name)}${
+              onlineDuration ? ` ${this.bbMuted(`[${onlineDuration}]`)}` : ""
+            }${guildSuffix}`
           );
         }
 
@@ -671,7 +752,7 @@ private async syncStatusGroupsFromDescriptions() {
         (d) =>
           `${this.bbMuted(`[${d.category}]`)} ${this.bbWhite(d.characterName)} - ${this.bbColor(
             `lvl ${d.level ?? "?"}`,
-            "#ffb347"
+            "#ff8c00"
           )} - ${this.bbMuted(d.killedBy ?? "desconhecido")}`
       ),
     ];
@@ -726,40 +807,24 @@ private async syncStatusGroupsFromDescriptions() {
     );
   }
 
-  
-
-  private bbHeader(text: string) {
+  private bbTitle(text: string) {
     if (!this.options.useBbcodeColors) return text;
-    return `[b][color=#5fd38d]${text}[/color][/b]`;
-  }
-
-  
-
-  private bbGreen(text: string) {
-    if (!this.options.useBbcodeColors) return text;
-    return `[color=#7CFC00]${text}[/color]`;
-  }
-
-  /////////////
-
-    private bbTitle(text: string) {
-    if (!this.options.useBbcodeColors) return text;
-    return `[center][b][color=#7fd1ff]${text}[/color][/b][/center]`;
+    return `[center][b][color=#2f5fd0]${text}[/color][/b][/center]`;
   }
 
   private bbSection(text: string) {
     if (!this.options.useBbcodeColors) return text;
-    return `[b][color=#5fd38d]${text}[/color][/b]`;
+    return `[b][color=#2d3fb7]${text}[/color][/b]`;
   }
 
   private bbMuted(text: string) {
     if (!this.options.useBbcodeColors) return text;
-    return `[color=#a0a0a0]${text}[/color]`;
+    return `[color=#222222]${text}[/color]`;
   }
 
   private bbWhite(text: string) {
     if (!this.options.useBbcodeColors) return text;
-    return `[color=#f5f5f5]${text}[/color]`;
+    return `[color=#111111]${text}[/color]`;
   }
 
   private bbColor(text: string, color: string) {
@@ -769,16 +834,6 @@ private async syncStatusGroupsFromDescriptions() {
 
   private bbInfoLine(label: string, value: string) {
     return `${this.bbMuted(`${label}:`)} ${this.bbWhite(value)}`;
-  }
-
-  private vocationEmoji(vocation?: string) {
-    const v = String(vocation ?? "").toLowerCase();
-    if (v.includes("knight")) return "🛡️";
-    if (v.includes("druid")) return "🌿";
-    if (v.includes("sorcerer")) return "🔥";
-    if (v.includes("paladin")) return "🏹";
-    if (v.includes("monk")) return "👊";
-    return "•";
   }
 
   private vocationGroup(vocation?: string) {
@@ -794,7 +849,25 @@ private async syncStatusGroupsFromDescriptions() {
 
   private parseIds(raw?: string) {
     if (!raw?.trim()) return [];
-    return raw.split(",").map((item) => item.trim()).filter(Boolean);
+    return raw
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+
+  private formatDuration(ms: number) {
+    const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+    const hours = Math.floor(totalSeconds / 3600)
+      .toString()
+      .padStart(2, "0");
+    const minutes = Math.floor((totalSeconds % 3600) / 60)
+      .toString()
+      .padStart(2, "0");
+    const seconds = Math.floor(totalSeconds % 60)
+      .toString()
+      .padStart(2, "0");
+
+    return `${hours}:${minutes}:${seconds}`;
   }
 
   private async checkPresenceRules() {
@@ -901,53 +974,28 @@ private async syncStatusGroupsFromDescriptions() {
     if (!allowedGroupsRaw?.trim()) return true;
 
     try {
-      const allowed = allowedGroupsRaw.split(",").map((item) => item.trim()).filter(Boolean);
-      const clientGroups = String((client as any).servergroups ?? "")
+      const allowed = allowedGroupsRaw
         .split(",")
         .map((item) => item.trim())
         .filter(Boolean);
+
+      let clientGroups = String((client as any).servergroups ?? "")
+        .split(",")
+        .map((item) => item.trim())
+        .filter(Boolean);
+
+      if (!clientGroups.length && typeof client.getInfo === "function") {
+        const info = await client.getInfo();
+        clientGroups = String((info as any)?.servergroups ?? "")
+          .split(",")
+          .map((item: string) => item.trim())
+          .filter(Boolean);
+      }
 
       return allowed.some((groupId) => clientGroups.includes(groupId));
     } catch {
       return false;
     }
-  }
-
-    async broadcastRuntimeAlerts(alerts: Array<{ message: string; poke: boolean; privateMessage: boolean }>) {
-    if (!this.ts || !alerts.length) return;
-
-    const clients = await this.ts.clientList();
-    const userClients = clients.filter((client: any) => client.type !== 1);
-
-    for (const alert of alerts) {
-      if (alert.poke) {
-        this.deathPokeLimiter.enqueue(alert.message);
-      }
-
-      if (alert.privateMessage) {
-        for (const client of userClients) {
-          try {
-            await client.message(alert.message);
-          } catch {
-            // ignora falha pontual
-          }
-        }
-      }
-    }
-
-    await this.deathPokeLimiter.drain(async (message) => {
-      const refreshedClients = await this.ts!.clientList();
-
-      for (const client of refreshedClients) {
-        if ((client as any).type === 1) continue;
-
-        try {
-          await client.poke(message);
-        } catch {
-          // ignora
-        }
-      }
-    });
   }
 
   async moveToAfk(client: any, reason: string) {
@@ -1019,6 +1067,45 @@ private async syncStatusGroupsFromDescriptions() {
       const clients = await this.ts!.clientList();
 
       for (const client of clients) {
+        if ((client as any).type === 1) continue;
+
+        try {
+          await client.poke(message);
+        } catch {
+          // ignora
+        }
+      }
+    });
+  }
+
+  async broadcastRuntimeAlerts(
+    alerts: Array<{ message: string; poke: boolean; privateMessage: boolean }>
+  ) {
+    if (!this.ts || !alerts.length) return;
+
+    const clients = await this.ts.clientList();
+    const userClients = clients.filter((client: any) => client.type !== 1);
+
+    for (const alert of alerts) {
+      if (alert.poke) {
+        this.deathPokeLimiter.enqueue(alert.message);
+      }
+
+      if (alert.privateMessage) {
+        for (const client of userClients) {
+          try {
+            await client.message(alert.message);
+          } catch {
+            // ignora
+          }
+        }
+      }
+    }
+
+    await this.deathPokeLimiter.drain(async (message) => {
+      const refreshedClients = await this.ts!.clientList();
+
+      for (const client of refreshedClients) {
         if ((client as any).type === 1) continue;
 
         try {
